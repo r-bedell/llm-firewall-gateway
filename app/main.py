@@ -1,35 +1,58 @@
+from contextlib import asynccontextmanager
+from dataclasses import asdict
+
 from fastapi import FastAPI
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from app.firewall import scan_input
 from app.llm import call_llm
-
-# Create the web app. The title shows up on the auto-generated docs page.
-app = FastAPI(title="LLM Firewall Gateway", version="0.1.0")
+from app.scanners import injection_model
 
 
-# Pydantic models define the exact shape of data in and out.
-# If a request doesn't match (e.g. missing "prompt"), FastAPI rejects it
-# automatically - that's input validation, our first security control.
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Runs once when the server starts: load the model now,
+    # so the first user doesn't wait for it.
+    injection_model.get_classifier()
+    yield
+
+
+app = FastAPI(title="LLM Firewall Gateway", version="0.2.0", lifespan=lifespan)
+
+
 class ChatRequest(BaseModel):
-    prompt: str
+    # max_length stops giant prompts from tying up the server
+    # (OWASP calls this "unbounded consumption").
+    prompt: str = Field(min_length=1, max_length=4000)
+
+
+class FindingOut(BaseModel):
+    scanner: str
+    rule: str
+    score: float
 
 
 class ChatResponse(BaseModel):
     response: str
-    blocked: bool = False  # will become True when the firewall stops something
+    blocked: bool = False
+    findings: list[FindingOut] = []
 
 
-# A health check: a simple URL that says "I'm alive."
-# Real systems (Docker, load balancers) ping this to check the service.
 @app.get("/health")
 def health():
     return {"status": "ok"}
 
 
-# The main endpoint. Right now it just forwards to the LLM.
-# In Phase 2, security checks go BEFORE call_llm (input scanning)
-# and AFTER it (output scanning) - that's the whole firewall idea.
 @app.post("/v1/chat", response_model=ChatResponse)
 def chat(req: ChatRequest):
-    answer = call_llm(req.prompt)
-    return ChatResponse(response=answer)
+    # 1. INPUT SCAN - before the LLM ever sees the prompt
+    findings = scan_input(req.prompt)
+    if findings:
+        return ChatResponse(
+            response="Request blocked by security policy.",
+            blocked=True,
+            findings=[FindingOut(**asdict(f)) for f in findings],
+        )
+
+    # 2. Clean - forward to the LLM
+    return ChatResponse(response=call_llm(req.prompt))
