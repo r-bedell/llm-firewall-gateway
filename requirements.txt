@@ -4,3 +4,5 @@ transformers
 torch
 sentencepiece
 pytest
+presidio-analyzer
+presidio-anonymizer

@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 from app.firewall import scan_input
 from app.llm import call_llm
-from app.scanners import injection_model
+from app.scanners import injection_model, pii
 
 
 @asynccontextmanager
@@ -14,6 +14,7 @@ async def lifespan(app: FastAPI):
     # Runs once when the server starts: load the model now,
     # so the first user doesn't wait for it.
     injection_model.get_classifier()
+    pii.get_engines()
     yield
 
 
@@ -35,8 +36,27 @@ class FindingOut(BaseModel):
 class ChatResponse(BaseModel):
     response: str
     blocked: bool = False
+    redacted: bool = False
     findings: list[FindingOut] = []
 
+@app.post("/v1/chat", response_model=ChatResponse)
+def chat(req: ChatRequest):
+    result = scan_input(req.prompt)
+    findings = [FindingOut(**asdict(f)) for f in result.findings]
+
+    if result.blocked:
+        return ChatResponse(
+            response="Request blocked by security policy.",
+            blocked=True,
+            findings=findings,
+        )
+
+    # The LLM only ever receives the redacted text
+    return ChatResponse(
+        response=call_llm(result.text),
+        redacted=bool(result.findings),
+        findings=findings,
+    )
 
 @app.get("/health")
 def health():
