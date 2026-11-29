@@ -4,7 +4,7 @@ from dataclasses import asdict
 from fastapi import FastAPI
 from pydantic import BaseModel, Field
 
-from app.firewall import scan_input
+from app.firewall import scan_input, scan_output
 from app.llm import call_llm
 from app.scanners import injection_model, pii
 
@@ -41,6 +41,7 @@ class ChatResponse(BaseModel):
 
 @app.post("/v1/chat", response_model=ChatResponse)
 def chat(req: ChatRequest):
+    # 1. INPUT SCAN
     result = scan_input(req.prompt)
     findings = [FindingOut(**asdict(f)) for f in result.findings]
 
@@ -51,10 +52,23 @@ def chat(req: ChatRequest):
             findings=findings,
         )
 
-    # The LLM only ever receives the redacted text
+    # 2. CALL THE LLM with the redacted prompt
+    raw_answer = call_llm(result.text)
+
+    # 3. OUTPUT SCAN - check what the model said before the user sees it
+    out = scan_output(raw_answer)
+    findings += [FindingOut(**asdict(f)) for f in out.findings]
+
+    if out.blocked:
+        return ChatResponse(
+            response="Response withheld by security policy.",
+            blocked=True,
+            findings=findings,
+        )
+
     return ChatResponse(
-        response=call_llm(result.text),
-        redacted=bool(result.findings),
+        response=out.text,
+        redacted=bool(findings),
         findings=findings,
     )
 
