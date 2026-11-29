@@ -6,3 +6,4 @@ sentencepiece
 pytest
 presidio-analyzer
 presidio-anonymizer
+pyyaml
