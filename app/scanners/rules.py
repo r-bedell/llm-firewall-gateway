@@ -34,6 +34,8 @@ PATTERNS = {
 # IGNORECASE so "IGNORE" and "Ignore" match too.
 COMPILED = {name: re.compile(p, re.IGNORECASE) for name, p in PATTERNS.items()}
 
+# Common leetspeak swaps: 1gn0r3 -> ignore, 4ll -> all, pr3v10us -> previous
+LEET = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s"})
 
 def normalize(text: str) -> str:
     """Undo common evasion tricks before matching."""
@@ -46,8 +48,12 @@ def normalize(text: str) -> str:
 
 def scan(text: str) -> list[Finding]:
     clean = normalize(text)
+    # Check both the normal text and a leetspeak-decoded copy.
+    # Decoding only happens for matching, so real numbers like
+    # order #1043 are never changed in what gets sent to the LLM.
+    candidates = {clean, clean.translate(LEET)}
     return [
         Finding(scanner="rules", rule=name, score=1.0)
         for name, regex in COMPILED.items()
-        if regex.search(clean)
+        if any(regex.search(c) for c in candidates)
     ]
