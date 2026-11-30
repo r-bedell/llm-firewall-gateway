@@ -30,6 +30,9 @@ class OutputPolicy(BaseModel):
     canary_check: bool = True
     redact: bool = True
 
+class RateLimitPolicy(BaseModel):
+    enabled: bool = True
+    requests_per_minute: int = Field(20, gt=0)
 
 class Policy(BaseModel):
     injection: InjectionPolicy = InjectionPolicy()
@@ -37,6 +40,7 @@ class Policy(BaseModel):
     pii: PiiPolicy = PiiPolicy()
     output: OutputPolicy = OutputPolicy()
     max_prompt_chars: int = Field(4000, gt=0)
+    rate_limit: RateLimitPolicy = RateLimitPolicy()
 
 
 # policy.yaml lives one folder up from this file (the project root)
