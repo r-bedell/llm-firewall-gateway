@@ -9,6 +9,10 @@ from app.llm import call_llm
 from app.scanners import injection_model, pii
 from app.config import POLICY 
 from app.rate_limit import limiter
+import time
+import uuid
+
+from app.security_log import log_event
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -39,15 +43,35 @@ class ChatResponse(BaseModel):
     blocked: bool = False
     redacted: bool = False
     findings: list[FindingOut] = []
+    request_id: str = ""
 
 @app.post("/v1/chat", response_model=ChatResponse)
 def chat(req: ChatRequest, request: Request):
-    # 0. RATE LIMIT - before any expensive work, so a flood of requests
-    #    can't make the server run the AI model thousands of times.
+    start = time.perf_counter()          # high-precision timer for latency
+    request_id = str(uuid.uuid4())       # unique ID for this one request
+    client_ip = request.client.host if request.client else "unknown"
+
+    def log(action: str, findings: list[FindingOut]) -> None:
+        log_event(
+            request_id=request_id,
+            client_ip=client_ip,
+            action=action,
+            findings=[f.model_dump() for f in findings],
+            prompt_chars=len(req.prompt),
+            latency_ms=(time.perf_counter() - start) * 1000,
+        )
+
+    def finish(response: ChatResponse, action: str) -> ChatResponse:
+        """Every exit path goes through here, so nothing skips the log."""
+        log(action, response.findings)
+        response.request_id = request_id
+        return response
+
+    # 0. RATE LIMIT
     if POLICY.rate_limit.enabled:
-        client_ip = request.client.host if request.client else "unknown"
         allowed, retry_after = limiter.allow(client_ip)
         if not allowed:
+            log("rate_limited", [])
             raise HTTPException(
                 status_code=429,
                 detail="Too many requests. Slow down.",
@@ -59,30 +83,28 @@ def chat(req: ChatRequest, request: Request):
     findings = [FindingOut(**asdict(f)) for f in result.findings]
 
     if result.blocked:
-        return ChatResponse(
-            response="Request blocked by security policy.",
-            blocked=True,
-            findings=findings,
+        return finish(
+            ChatResponse(response="Request blocked by security policy.", blocked=True, findings=findings),
+            "blocked_input",
         )
 
     # 2. CALL THE LLM with the redacted prompt
     raw_answer = call_llm(result.text)
 
-    # 3. OUTPUT SCAN - check what the model said before the user sees it
+    # 3. OUTPUT SCAN
     out = scan_output(raw_answer)
     findings += [FindingOut(**asdict(f)) for f in out.findings]
 
     if out.blocked:
-        return ChatResponse(
-            response="Response withheld by security policy.",
-            blocked=True,
-            findings=findings,
+        return finish(
+            ChatResponse(response="Response withheld by security policy.", blocked=True, findings=findings),
+            "blocked_output",
         )
 
-    return ChatResponse(
-        response=out.text,
-        redacted=bool(findings),
-        findings=findings,
+    action = "redacted" if findings else "allowed"
+    return finish(
+        ChatResponse(response=out.text, redacted=bool(findings), findings=findings),
+        action,
     )
 
 @app.get("/health")

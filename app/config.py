@@ -34,6 +34,10 @@ class RateLimitPolicy(BaseModel):
     enabled: bool = True
     requests_per_minute: int = Field(20, gt=0)
 
+class LoggingPolicy(BaseModel):
+    enabled: bool = True
+    file: str = "logs/security.jsonl"
+
 class Policy(BaseModel):
     injection: InjectionPolicy = InjectionPolicy()
     secrets: DataPolicy = DataPolicy()
@@ -41,6 +45,7 @@ class Policy(BaseModel):
     output: OutputPolicy = OutputPolicy()
     max_prompt_chars: int = Field(4000, gt=0)
     rate_limit: RateLimitPolicy = RateLimitPolicy()
+    logging: LoggingPolicy = LoggingPolicy()
 
 
 # policy.yaml lives one folder up from this file (the project root)

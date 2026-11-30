@@ -31,3 +31,7 @@ max_prompt_chars: 4000
 rate_limit:
   enabled: true
   requests_per_minute: 20
+
+logging:
+  enabled: true
+  file: logs/security.jsonl
