@@ -2,11 +2,18 @@ import json
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
+import os
 
 from app.config import POLICY
 
-# Log file path, relative to the project root
-LOG_PATH = Path(__file__).resolve().parent.parent / POLICY.logging.file
+# An environment variable can override the log location (tests use this).
+# Otherwise use the path from policy.yaml.
+LOG_PATH = Path(
+    os.environ.get(
+        "SECURITY_LOG_FILE",
+        Path(__file__).resolve().parent.parent / POLICY.logging.file,
+    )
+)
 
 # How serious each outcome is. SIEMs sort and alert on severity.
 SEVERITY = {

@@ -1,0 +1,8 @@
+.venv/
+.venv-1/
+.git/
+logs/
+tests/
+evaluation/
+**/__pycache__/
+.pytest_cache/
